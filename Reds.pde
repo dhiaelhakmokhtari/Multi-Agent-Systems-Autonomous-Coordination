@@ -155,6 +155,11 @@ class RedBase extends Base implements RedRobot {
 //   0.x / 0.y = coordinates of the target
 //   0.z = type of the target
 ///////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////
+//
+// The code for the red explorers
+//
+///////////////////////////////////////////////////////////////////////////
 class RedExplorer extends Explorer implements RedRobot {
   //
   // constructor
@@ -179,15 +184,30 @@ class RedExplorer extends Explorer implements RedRobot {
   // > defines the behavior of the agent
   //
   void go() {
+    // NEW: Handle messages first to check for calls for help
+    handleMessages();
+
     // if food to deposit or too few energy
     if ((carryingFood > 200) || (energy < 100))
-      // time to go back to base
+      // time to go back to base (this works even after taking food from harvester)
       brain[4].x = 1;
 
     // depending on the state of the robot
     if (brain[4].x == 1) {
       // go back to base...
       goBackToBase();
+    } else if (brain[4].x == 2) {
+      // --- NEW STATE: COURIER SERVICE ---
+      // We are responding to a Harvester's call (coords in brain[0])
+      heading = towards(brain[0]);
+      tryToMoveForward();
+      
+      // If we are close, we wait for the harvester to give us the food.
+      // Once we have the food, the "carryingFood > 200" check at the top 
+      // will automatically switch us to state 1 (Return to Base).
+      if (distance(brain[0]) <= 2) {
+         // Just wait here (stop moving)
+      }
     } else {
       // ...or explore randomly
       randomMove(45);
@@ -209,11 +229,6 @@ class RedExplorer extends Explorer implements RedRobot {
   // =========
   // > locks a target
   //
-  // inputs
-  // ------
-  // > p = the location of the target
-  // > breed = the breed of the target
-  //
   void setTarget(PVector p, int breed) {
     brain[0].x = p.x;
     brain[0].y = p.y;
@@ -227,39 +242,47 @@ class RedExplorer extends Explorer implements RedRobot {
   // > go back to the closest base, either to deposit food or to reload energy
   //
   void goBackToBase() {
-    // bob is the closest base
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
-      // if there is one (not all of my bases have been destroyed)
       float dist = distance(bob);
 
       if (dist <= 2) {
-        // if I am next to the base
         if (energy < 500)
-          // if my energy is low, I ask for some more
           askForEnergy(bob, 1500 - energy);
-        // switch to the exploration state
+        // Deposit food if we have any
+        if (carryingFood > 0)
+          giveFood(bob, carryingFood);
+          
         brain[4].x = 0;
-        // make a half turn
         right(180);
       } else {
-        // if still away from the base
-        // head towards the base (with some variations)...
         heading = towards(bob) + random(-radians(20), radians(20));
-        // ...and try to move forward 
         tryToMoveForward();
       }
     }
   }
 
   //
+  // handleMessages (UPDATED FOR TASK II.3)
+  // ==============
+  //
+  void handleMessages() {
+     for (int i=0; i<messages.size(); i++) {
+        Message msg = messages.get(i);
+        // If we receive "BIN_FULL" (Type 5) from a Harvester
+        if (msg.type == 5) {
+           brain[0].x = msg.args[0]; // Harvester X
+           brain[0].y = msg.args[1]; // Harvester Y
+           brain[4].x = 2;           // Switch to "Courier" state
+        }
+     }
+     // Note: we don't flushMessages here because go() calls it at the end
+  }
+
+  //
   // target
   // ======
   // > checks if a target has been locked
-  //
-  // output
-  // ------
-  // true if target locket / false if not
   //
   boolean target() {
     return (brain[4].y == 1);
@@ -271,13 +294,10 @@ class RedExplorer extends Explorer implements RedRobot {
   // > tell harvesters if food is localized
   //
   void driveHarvesters() {
-    // look for burgers
     Burger zorg = (Burger)oneOf(perceiveBurgers());
     if (zorg != null) {
-      // if one is seen, look for a friend harvester
       Harvester harvey = (Harvester)oneOf(perceiveRobots(friend, HARVESTER));
       if (harvey != null)
-        // if a harvester is seen, send a message to it with the position of food
         informAboutFood(harvey, zorg.pos);
     }
   }
@@ -288,13 +308,10 @@ class RedExplorer extends Explorer implements RedRobot {
   // > tell rocket launchers about potential targets
   //
   void driveRocketLaunchers() {
-    // look for an ennemy robot 
     Robot bob = (Robot)oneOf(perceiveRobots(ennemy));
     if (bob != null) {
-      // if one is seen, look for a friend rocket launcher
       RocketLauncher rocky = (RocketLauncher)oneOf(perceiveRobots(friend, LAUNCHER));
       if (rocky != null)
-        // if a rocket launcher is seen, send a message with the localized ennemy robot
         informAboutTarget(rocky, bob);
     }
   }
@@ -303,21 +320,15 @@ class RedExplorer extends Explorer implements RedRobot {
   // lookForEnnemyBase
   // =================
   // > try to localize ennemy bases...
-  // > ...and to communicate about this to other friend explorers
   //
   void lookForEnnemyBase() {
-    // look for an ennemy base
     Base babe = (Base)oneOf(perceiveRobots(ennemy, BASE));
     if (babe != null) {
-      // if one is seen, look for a friend explorer
       Explorer explo = (Explorer)oneOf(perceiveRobots(friend, EXPLORER));
       if (explo != null)
-        // if one is seen, send a message with the localized ennemy base
         informAboutTarget(explo, babe);
-      // look for a friend base
       Base basy = (Base)oneOf(perceiveRobots(friend, BASE));
       if (basy != null)
-        // if one is seen, send a message with the localized ennemy base
         informAboutTarget(basy, babe);
     }
   }
@@ -328,16 +339,12 @@ class RedExplorer extends Explorer implements RedRobot {
   // > try to move forward after having checked that no obstacle is in front
   //
   void tryToMoveForward() {
-    // if there is an obstacle ahead, rotate randomly
     if (!freeAhead(speed))
       right(random(360));
-
-    // if there is no obstacle ahead, move forward at full speed
     if (freeAhead(speed))
       forward(speed);
   }
 }
-
 ///////////////////////////////////////////////////////////////////////////
 //
 // The code for the green harvesters
@@ -348,199 +355,144 @@ class RedExplorer extends Explorer implements RedRobot {
 //   4.y = (0 = no food found | 1 = food found)
 //   0.x / 0.y = position of the localized food
 ///////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////
+//
+// The code for the red harvesters
+//
+///////////////////////////////////////////////////////////////////////////
+
+
 class RedHarvester extends Harvester implements RedRobot {
-  //
-  // constructor
-  // ===========
-  //
   RedHarvester(PVector pos, color c, ArrayList b, Team t) {
     super(pos, c, b, t);
   }
 
-  //
-  // setup
-  // =====
-  // > called at the creation of the agent
-  //
   void setup() {
   }
 
-  //
-  // go
-  // ==
-  // > called at each iteration of the game
-  // > defines the behavior of the agent
-  //
   void go() {
-    // handle messages received
     handleMessages();
 
-    // check for the closest burger
+    // 1. Check for food right next to us
     Burger b = (Burger)minDist(perceiveBurgers());
     if ((b != null) && (distance(b) <= 2))
-      // if one is found next to the robot, collect it
       takeFood(b);
 
-    // if food to deposit or too few energy
-    if ((carryingFood > 200) || (energy < 100))
-      // time to go back to the base
-      brain[4].x = 1;
+    // 2. LOGIC: If full, try to offload, but don't freeze!
+    if (carryingFood > 500) {
+      // A. Call for help
+      ArrayList<Robot> explorers = perceiveRobots(friend, EXPLORER);
+      if (explorers != null) {
+        float[] args = {pos.x, pos.y};
+        for (Robot r : explorers) {
+           sendMessage(r, 5, args); 
+        }
+      }
+      
+      // B. Check if courier is HERE (close range)
+      Robot courier = (Robot)minDist(perceiveRobots(friend, EXPLORER));
+      if (courier != null && distance(courier) <= 2) {
+         giveFood(courier, carryingFood);
+         return; // ONLY stop if we are actually transferring
+      }
+    }
 
-    // if in "go back" state
+    // 3. Standard Logic
+    // If we have a lot of food (and no courier took it), go home yourself
+    if ((carryingFood > 800) || (energy < 100)) {
+       brain[4].x = 1;
+    }
+
     if (brain[4].x == 1) {
-      // go back to the base
       goBackToBase();
-
-      // if enough energy and food
+      // Plant seeds if rich
       if ((energy > 100) && (carryingFood > 100)) {
-        // check for closest base
         Base bob = (Base)minDist(myBases);
         if (bob != null) {
-          // if there is one and the harvester is in the sphere of perception of the base
           if (distance(bob) < basePerception)
-            // plant one burger as a seed to produce new ones
             plantSeed();
         }
       }
-    } else
-      // if not in the "go back" state, explore and collect food
+    } else {
       goAndEat();
+    }
   }
 
-  //
-  // goBackToBase
-  // ============
-  // > go back to the closest friend base
-  //
   void goBackToBase() {
-    // look for the closest base
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
-      // if there is one
       float dist = distance(bob);
       if ((dist > basePerception) && (dist < basePerception + 1))
-        // if at the limit of perception of the base, drops a wall (if it carries some)
         dropWall();
 
       if (dist <= 2) {
-        // if next to the base, gives the food to the base
         giveFood(bob, carryingFood);
-        if (energy < 500)
-          // ask for energy if it lacks some
-          askForEnergy(bob, 1500 - energy);
-        // go back to "explore and collect" mode
+        if (energy < 500) askForEnergy(bob, 1500 - energy);
         brain[4].x = 0;
-        // make a half turn
         right(180);
       } else {
-        // if still away from the base
-        // head towards the base (with some variations)...
         heading = towards(bob) + random(-radians(20), radians(20));
-        // ...and try to move forward
         tryToMoveForward();
       }
     }
   }
 
-  //
-  // goAndEat
-  // ========
-  // > go explore and collect food
-  //
   void goAndEat() {
-    // look for the closest wall
+    // Normal food finding logic
     Wall wally = (Wall)minDist(perceiveWalls());
-    // look for the closest base
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
       float dist = distance(bob);
-      // if wall seen and not at the limit of perception of the base 
       if ((wally != null) && ((dist < basePerception - 1) || (dist > basePerception + 2)))
-        // tries to collect the wall
         takeWall(wally);
     }
 
-    // look for the closest burger
     Burger zorg = (Burger)minDist(perceiveBurgers());
     if (zorg != null) {
-      // if there is one
       if (distance(zorg) <= 2)
-        // if next to it, collect it
         takeFood(zorg);
       else {
-        // if away from the burger, head towards it...
         heading = towards(zorg) + random(-radians(20), radians(20));
-        // ...and try to move forward
         tryToMoveForward();
       }
     } else if (brain[4].y == 1) {
-      // if no burger seen but food localized (thank's to a message received)
       if (distance(brain[0]) > 2) {
-        // head towards localized food...
         heading = towards(brain[0]);
-        // ...and try to move forward
         tryToMoveForward();
       } else
-        // if the food is reached, clear the corresponding flag
         brain[4].y = 0;
     } else {
-      // if no food seen and no food localized, explore randomly
       heading += random(-radians(45), radians(45));
       tryToMoveForward();
     }
   }
 
-  //
-  // tryToMoveForward
-  // ================
-  // > try to move forward after having checked that no obstacle is in front
-  //
   void tryToMoveForward() {
-    // if there is an obstacle ahead, rotate randomly
-    if (!freeAhead(speed))
-      right(random(360));
-
-    // if there is no obstacle ahead, move forward at full speed
-    if (freeAhead(speed))
-      forward(speed);
+    if (!freeAhead(speed)) right(random(360));
+    if (freeAhead(speed)) forward(speed);
   }
 
-  //
-  // handleMessages
-  // ==============
-  // > handle messages received
-  // > identify the closest localized burger
-  //
   void handleMessages() {
     float d = width;
     PVector p = new PVector();
-
     Message msg;
-    // for all messages
     for (int i=0; i<messages.size(); i++) {
-      // get next message
       msg = messages.get(i);
-      // if "localized food" message
       if (msg.type == INFORM_ABOUT_FOOD) {
-        // record the position of the burger
         p.x = msg.args[0];
         p.y = msg.args[1];
         if (distance(p) < d) {
-          // if burger closer than closest burger
-          // record the position in the brain
           brain[0].x = p.x;
           brain[0].y = p.y;
-          // update the distance of the closest burger
           d = distance(p);
-          // update the corresponding flag
           brain[4].y = 1;
         }
       }
     }
-    // clear the message queue
     flushMessages();
   }
 }
+
 
 ///////////////////////////////////////////////////////////////////////////
 //
