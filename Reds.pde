@@ -111,26 +111,40 @@ class RedBase extends Base implements RedRobot {
     // for all messages
     for (int i=0; i<messages.size(); i++) {
       msg = messages.get(i);
+      
+      // Standard Requests
       if (msg.type == ASK_FOR_ENERGY) {
-        // if the message is a request for energy
         if (energy > 1000 + msg.args[0]) {
-          // gives the requested amount of energy only if at least 1000 units of energy left after
           giveEnergy(msg.alice, msg.args[0]);
         }
       } else if (msg.type == ASK_FOR_BULLETS) {
-        // if the message is a request for energy
         if (energy > 1000 + msg.args[0] * bulletCost) {
-          // gives the requested amount of bullets only if at least 1000 units of energy left after
           giveBullets(msg.alice, msg.args[0]);
+        }
+      } 
+      
+      // QUESTION II.2: STRATEGIC INTELLIGENCE
+      else if (msg.type == INFORM_ABOUT_TARGET) {
+        // Check if the target is a BASE (Breed ID 0 is usually BASE)
+        if (msg.args[2] == BASE) { 
+           // Reconstruct the position
+           PVector enemyBasePos = new PVector(msg.args[0], msg.args[1]);
+           
+           // Task II.2.b: Broadcast this info to ALL nearby friends
+           ArrayList<Robot> friends = perceiveRobots(friend);
+           if (friends != null) {
+             for (Robot r : friends) {
+               // We use INFORM_ABOUT_XYTARGET to pass coordinates
+               informAboutXYTarget(r, enemyBasePos);
+             }
+           }
         }
       }
     }
     // clear the message queue
     flushMessages();
   }
-}
-
-///////////////////////////////////////////////////////////////////////////
+}///////////////////////////////////////////////////////////////////////////
 //
 // The code for the green explorers
 //
@@ -563,6 +577,9 @@ class RedRocketLauncher extends RocketLauncher implements RedRobot {
   // > defines the behavior of the agent
   //
   void go() {
+    // QUESTION II.1.a: Process messages to find targets
+    handleMessages();
+
     // if no energy or no bullets
     if ((energy < 100) || (bullets == 0))
       // go back to the base
@@ -572,16 +589,42 @@ class RedRocketLauncher extends RocketLauncher implements RedRobot {
       // if in "go back to base" mode
       goBackToBase();
     } else {
-      // try to find a target
+      // try to find a target visually (in case no message was received)
       selectTarget();
-      // if target identified
-      if (target())
+      
+      // if target identified (either via vision or message)
+      if (target()) {
+        // QUESTION II.1.b: Move towards the target
+        heading = towards(brain[0]);
+        tryToMoveForward();
+        
         // shoot on the target
-        launchBullet(towards(brain[0]));
-      else
+        launchBullet(heading);
+      } else {
         // else explore randomly
         randomMove(45);
+      }
     }
+  }
+
+  //
+  // handleMessages (ADDED FOR QUESTION II.1.a)
+  // ==============
+  // > check if an explorer sent a target location
+  //
+  void handleMessages() {
+    for (int i = 0; i < messages.size(); i++) {
+      Message msg = messages.get(i);
+      if (msg.type == INFORM_ABOUT_TARGET) {
+        // Record the position and breed of the target from the message
+        brain[0].x = msg.args[0];
+        brain[0].y = msg.args[1];
+        brain[0].z = msg.args[2];
+        // Lock the target flag
+        brain[4].y = 1;
+      }
+    }
+    flushMessages();
   }
 
   //
@@ -599,9 +642,9 @@ class RedRocketLauncher extends RocketLauncher implements RedRobot {
       brain[0].z = bob.breed;
       // locks the target
       brain[4].y = 1;
-    } else
-      // no target found
-      brain[4].y = 0;
+    } 
+    // Note: We removed the "else brain[4].y = 0" here so we don't 
+    // forget a target received by message just because we don't see it right now.
   }
 
   //
