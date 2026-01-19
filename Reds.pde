@@ -28,123 +28,93 @@ interface RedRobot {
 // The code for the green bases
 //
 ///////////////////////////////////////////////////////////////////////////
+
+
 class RedBase extends Base implements RedRobot {
-  //
-  // constructor
-  // ===========
-  //
   RedBase(PVector p, color c, Team t) {
     super(p, c, t);
   }
 
-  //
-  // setup
-  // =====
-  // > called at the creation of the base
-  //
   void setup() {
-    // creates a new harvester
-    newHarvester();
-    // 7 more harvesters to create
-    brain[5].x = 7;
+    newHarvester(); // 1. Free Unit
+    
+    // STRATEGY: 2 SCOUTS + ECONOMY
+    brain[5].z = 2; // 2. Build TWO Explorers (The "Binoculars")
+    brain[5].x = 5; // 3. Then build 5 Harvesters (The Economy)
+    brain[5].y = 1; // 4. Then 1 Launcher (The Bodyguard)
   }
 
-  //
-  // go
-  // ==
-  // > called at each iteration of the game
-  // > defines the behavior of the agent
-  //
   void go() {
-    // handle received messages 
     handleMessages();
 
-    // creates new robots depending on energy and the state of brain[5]
-    if ((brain[5].x > 0) && (energy >= 1000 + harvesterCost)) {
-      // 1st priority = creates harvesters 
-      if (newHarvester())
-        brain[5].x--;
-    } else if ((brain[5].y > 0) && (energy >= 1000 + launcherCost)) {
-      // 2nd priority = creates rocket launchers 
-      if (newRocketLauncher())
-        brain[5].y--;
-    } else if ((brain[5].z > 0) && (energy >= 1000 + explorerCost)) {
-      // 3rd priority = creates explorers 
-      if (newExplorer())
-        brain[5].z--;
-    } else if (energy > 12000) {
-      // if no robot in the pipe and enough energy 
-      if ((int)random(2) == 0)
-        // creates a new harvester with 50% chance
-        brain[5].x++;
-      else if ((int)random(2) == 0)
-        // creates a new rocket launcher with 25% chance
-        brain[5].y++;
-      else
-        // creates a new explorer with 25% chance
-        brain[5].z++;
+    // --- PANIC MODE (Emergency Defense) ---
+    //ArrayList<Robot> visibleEnemies = perceiveRobots(ennemy);
+    //if (visibleEnemies != null && visibleEnemies.size() > 0) {
+       // If we see an enemy, build a Launcher IMMEDIATELY (ignore economy)
+      // if (energy >= launcherCost) { 
+        //  if (newRocketLauncher()) {
+          //   if (brain[5].x > 0) brain[5].x--; 
+            // return; 
+          //}
+       //}
+    //}
+
+    // --- NEW PRIORITY QUEUE (Explorers First!) ---
+    
+    // Priority 1: Explorers (We need 2 of these ASAP)
+    if ((brain[5].z > 0) && (energy >= 1000 + explorerCost)) {
+      if (newExplorer()) brain[5].z--;
+    } 
+    // Priority 2: Launchers (If queued)
+    else if ((brain[5].y > 0) && (energy >= 1000 + launcherCost)) {
+      if (newRocketLauncher()) brain[5].y--;
+    } 
+    // Priority 3: Harvesters (Economy)
+    else if ((brain[5].x > 0) && (energy >= 1000 + harvesterCost)) {
+      if (newHarvester()) brain[5].x--;
+    } 
+    // Priority 4: Rich Mode (Late Game Army)
+    else if (energy > 12000) {
+      int roll = (int)random(100);
+      if (roll < 60) brain[5].y++;      // 60% Launchers
+      else if (roll < 75) brain[5].z++; // 15% Explorers
+      else brain[5].x++;                // 25% Harvesters
     }
 
-    // creates new bullets and fafs if the stock is low and enought energy
-    if ((bullets < 10) && (energy > 1000))
-      newBullets(50);
-    if ((bullets < 10) && (energy > 1000))
-      newFafs(10);
-
-    // if ennemy rocket launcher in the area of perception
-    Robot bob = (Robot)minDist(perceiveRobots(ennemy, LAUNCHER));
+    // Turrets
+    if ((bullets < 20) && (energy > 1000)) newBullets(50); 
+    
+    Robot bob = (Robot)minDist(perceiveRobots(ennemy));
     if (bob != null) {
       heading = towards(bob);
-      // launch a faf if no friend robot on the trajectory...
-      if (perceiveRobotsInCone(friend, heading) == null)
-        launchFaf(bob);
+      if (perceiveRobotsInCone(friend, heading) == null) launchFaf(bob);
     }
   }
 
-  //
-  // handleMessage
-  // =============
-  // > handle messages received since last activation 
-  //
   void handleMessages() {
     Message msg;
-    // for all messages
     for (int i=0; i<messages.size(); i++) {
       msg = messages.get(i);
-      
-      // Standard Requests
       if (msg.type == ASK_FOR_ENERGY) {
-        if (energy > 1000 + msg.args[0]) {
-          giveEnergy(msg.alice, msg.args[0]);
-        }
+        if (energy > 1000 + msg.args[0]) giveEnergy(msg.alice, msg.args[0]);
       } else if (msg.type == ASK_FOR_BULLETS) {
-        if (energy > 1000 + msg.args[0] * bulletCost) {
-          giveBullets(msg.alice, msg.args[0]);
-        }
-      } 
-      
-      // QUESTION II.2: STRATEGIC INTELLIGENCE
-      else if (msg.type == INFORM_ABOUT_TARGET) {
-        // Check if the target is a BASE (Breed ID 0 is usually BASE)
+        if (energy > 1000 + msg.args[0] * bulletCost) giveBullets(msg.alice, msg.args[0]);
+      } else if (msg.type == INFORM_ABOUT_TARGET) {
         if (msg.args[2] == BASE) { 
-           // Reconstruct the position
-           PVector enemyBasePos = new PVector(msg.args[0], msg.args[1]);
-           
-           // Task II.2.b: Broadcast this info to ALL nearby friends
+           PVector targetPos = new PVector(msg.args[0], msg.args[1]);
            ArrayList<Robot> friends = perceiveRobots(friend);
            if (friends != null) {
-             for (Robot r : friends) {
-               // We use INFORM_ABOUT_XYTARGET to pass coordinates
-               informAboutXYTarget(r, enemyBasePos);
-             }
+             for (Robot r : friends) informAboutXYTarget(r, targetPos);
            }
         }
       }
     }
-    // clear the message queue
     flushMessages();
   }
-}///////////////////////////////////////////////////////////////////////////
+}
+
+
+///////////////////////////////////////////////////////////////////////////
 //
 // The code for the green explorers
 //
@@ -160,100 +130,60 @@ class RedBase extends Base implements RedRobot {
 // The code for the red explorers
 //
 ///////////////////////////////////////////////////////////////////////////
+
+
 class RedExplorer extends Explorer implements RedRobot {
-  //
-  // constructor
-  // ===========
-  //
   RedExplorer(PVector pos, color c, ArrayList b, Team t) {
     super(pos, c, b, t);
   }
+  
+  float explorationAngle = random(TWO_PI);
+  int stepsInDirection = 0;
 
-  //
-  // setup
-  // =====
-  // > called at the creation of the agent
-  //
-  void setup() {
-  }
 
-  //
-  // go
-  // ==
-  // > called at each iteration of the game
-  // > defines the behavior of the agent
-  //
+  void setup() {}
+
   void go() {
-    // NEW: Handle messages first to check for calls for help
-    handleMessages();
-
-    // if food to deposit or too few energy
-    if ((carryingFood > 200) || (energy < 100))
-      // time to go back to base (this works even after taking food from harvester)
-      brain[4].x = 1;
-
-    // depending on the state of the robot
-    if (brain[4].x == 1) {
-      // go back to base...
-      goBackToBase();
-    } else if (brain[4].x == 2) {
-      // --- NEW STATE: COURIER SERVICE ---
-      // We are responding to a Harvester's call (coords in brain[0])
-      heading = towards(brain[0]);
-      tryToMoveForward();
-      
-      // If we are close, we wait for the harvester to give us the food.
-      // Once we have the food, the "carryingFood > 200" check at the top 
-      // will automatically switch us to state 1 (Return to Base).
-      if (distance(brain[0]) <= 2) {
-         // Just wait here (stop moving)
-      }
-    } else {
-      // ...or explore randomly
-      randomMove(45);
-    }
-
-    // tries to localize ennemy bases
+    // 1. SHARED VISION (The Primary Job)
+    // Always scan for enemies and tell the Launchers immediately.
     lookForEnnemyBase();
-    // inform harvesters about food sources
-    driveHarvesters();
-    // inform rocket launchers about targets
     driveRocketLaunchers();
+    driveHarvesters(); // Tell Harvesters about food we see
 
-    // clear the message queue
+    // 2. SELF PRESERVATION
+    // If running out of energy, go home to refuel.
+    if (energy < 100) brain[4].x = 1;
+
+    if (brain[4].x == 1) {
+      goBackToBase();
+    } 
+    else {
+      // 3. SATELLITE MODE (Pure Exploration)
+      // Spiral / Orbit logic to cover maximum ground
+      Base myBase = (Base)minDist(myBases);
+      if (myBase != null && distance(myBase) < 10) {
+         // If too close to home, fly out to expand vision
+         heading = towards(myBase) + PI; 
+      } else {
+         // Random wide search
+         heading += random(-radians(20), radians(20)); 
+      }
+      tryToMoveForward();
+    }
+    
+    // Clear queue (We don't listen to Harvester calls anymore)
     flushMessages();
   }
 
-  //
-  // setTarget
-  // =========
-  // > locks a target
-  //
-  void setTarget(PVector p, int breed) {
-    brain[0].x = p.x;
-    brain[0].y = p.y;
-    brain[0].z = breed;
-    brain[4].y = 1;
-  }
+  // --- HELPERS ---
 
-  //
-  // goBackToBase
-  // ============
-  // > go back to the closest base, either to deposit food or to reload energy
-  //
   void goBackToBase() {
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
       float dist = distance(bob);
-
       if (dist <= 2) {
-        if (energy < 500)
-          askForEnergy(bob, 1500 - energy);
-        // Deposit food if we have any
-        if (carryingFood > 0)
-          giveFood(bob, carryingFood);
-          
-        brain[4].x = 0;
+        if (energy < 500) askForEnergy(bob, 1500 - energy);
+        brain[4].x = 0; // Go back to scouting
         right(180);
       } else {
         heading = towards(bob) + random(-radians(20), radians(20));
@@ -262,89 +192,39 @@ class RedExplorer extends Explorer implements RedRobot {
     }
   }
 
-  //
-  // handleMessages (UPDATED FOR TASK II.3)
-  // ==============
-  //
-  void handleMessages() {
-     for (int i=0; i<messages.size(); i++) {
-        Message msg = messages.get(i);
-        // If we receive "BIN_FULL" (Type 5) from a Harvester
-        if (msg.type == 5) {
-           brain[0].x = msg.args[0]; // Harvester X
-           brain[0].y = msg.args[1]; // Harvester Y
-           brain[4].x = 2;           // Switch to "Courier" state
-        }
-     }
-     // Note: we don't flushMessages here because go() calls it at the end
-  }
-
-  //
-  // target
-  // ======
-  // > checks if a target has been locked
-  //
-  boolean target() {
-    return (brain[4].y == 1);
-  }
-
-  //
-  // driveHarvesters
-  // ===============
-  // > tell harvesters if food is localized
-  //
-  void driveHarvesters() {
-    Burger zorg = (Burger)oneOf(perceiveBurgers());
-    if (zorg != null) {
-      Harvester harvey = (Harvester)oneOf(perceiveRobots(friend, HARVESTER));
-      if (harvey != null)
-        informAboutFood(harvey, zorg.pos);
-    }
-  }
-
-  //
-  // driveRocketLaunchers
-  // ====================
-  // > tell rocket launchers about potential targets
-  //
   void driveRocketLaunchers() {
     Robot bob = (Robot)oneOf(perceiveRobots(ennemy));
     if (bob != null) {
       RocketLauncher rocky = (RocketLauncher)oneOf(perceiveRobots(friend, LAUNCHER));
-      if (rocky != null)
-        informAboutTarget(rocky, bob);
+      if (rocky != null) informAboutTarget(rocky, bob);
+    }
+  }
+  
+  void driveHarvesters() {
+    Burger burger = (Burger)oneOf(perceiveBurgers());
+    if (burger != null) {
+      Harvester harvey = (Harvester)oneOf(perceiveRobots(friend, HARVESTER));
+      if (harvey != null) informAboutFood(harvey, burger.pos);
     }
   }
 
-  //
-  // lookForEnnemyBase
-  // =================
-  // > try to localize ennemy bases...
-  //
   void lookForEnnemyBase() {
     Base babe = (Base)oneOf(perceiveRobots(ennemy, BASE));
     if (babe != null) {
       Explorer explo = (Explorer)oneOf(perceiveRobots(friend, EXPLORER));
-      if (explo != null)
-        informAboutTarget(explo, babe);
+      if (explo != null) informAboutTarget(explo, babe);
       Base basy = (Base)oneOf(perceiveRobots(friend, BASE));
-      if (basy != null)
-        informAboutTarget(basy, babe);
+      if (basy != null) informAboutTarget(basy, babe);
     }
   }
 
-  //
-  // tryToMoveForward
-  // ================
-  // > try to move forward after having checked that no obstacle is in front
-  //
   void tryToMoveForward() {
-    if (!freeAhead(speed))
-      right(random(360));
-    if (freeAhead(speed))
-      forward(speed);
+    if (!freeAhead(speed)) right(random(360));
+    if (freeAhead(speed)) forward(speed);
   }
 }
+
+
 ///////////////////////////////////////////////////////////////////////////
 //
 // The code for the green harvesters
@@ -363,110 +243,109 @@ class RedExplorer extends Explorer implements RedRobot {
 
 
 class RedHarvester extends Harvester implements RedRobot {
+  // Constructor
   RedHarvester(PVector pos, color c, ArrayList b, Team t) {
     super(pos, c, b, t);
   }
 
-  void setup() {
-  }
+  void setup() {}
 
   void go() {
+    // 1. Handle incoming messages first
     handleMessages();
 
-    // 1. Check for food right next to us
+    // 2. CHECK: If food is right next to us, eat it immediately
     Burger b = (Burger)minDist(perceiveBurgers());
-    if ((b != null) && (distance(b) <= 2))
+    if ((b != null) && (distance(b) <= 2)) {
       takeFood(b);
-
-    // 2. LOGIC: If full, try to offload, but don't freeze!
-    if (carryingFood > 500) {
-      // A. Call for help
-      ArrayList<Robot> explorers = perceiveRobots(friend, EXPLORER);
-      if (explorers != null) {
-        float[] args = {pos.x, pos.y};
-        for (Robot r : explorers) {
-           sendMessage(r, 5, args); 
-        }
-      }
-      
-      // B. Check if courier is HERE (close range)
-      Robot courier = (Robot)minDist(perceiveRobots(friend, EXPLORER));
-      if (courier != null && distance(courier) <= 2) {
-         giveFood(courier, carryingFood);
-         return; // ONLY stop if we are actually transferring
-      }
     }
 
-    // 3. Standard Logic
-    // If we have a lot of food (and no courier took it), go home yourself
-    if ((carryingFood > 800) || (energy < 100)) {
-       brain[4].x = 1;
+    // 3. DECIDE: Do we need to go home?
+    // Use 1300 threshold as you requested (Green uses 200)
+    if ((carryingFood >= 800) || (energy < 100)) {
+      brain[4].x = 1; // Set state to "Go Home"
     }
 
+    // 4. EXECUTE STATE
     if (brain[4].x == 1) {
       goBackToBase();
-      // Plant seeds if rich
-      if ((energy > 100) && (carryingFood > 100)) {
-        Base bob = (Base)minDist(myBases);
-        if (bob != null) {
-          if (distance(bob) < basePerception)
-            plantSeed();
-        }
-      }
     } else {
       goAndEat();
     }
   }
 
+  // --- LOGIC FROM GREEN TEAM: RETURN TO BASE ---
   void goBackToBase() {
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
       float dist = distance(bob);
-      if ((dist > basePerception) && (dist < basePerception + 1))
+      
+      // OPTIONAL: Drop walls near base like Green team does (Defense)
+      if ((dist > basePerception) && (dist < basePerception + 1)) {
         dropWall();
+      }
 
+      // THE CRITICAL FIX:
       if (dist <= 2) {
+        // A. Deliver
         giveFood(bob, carryingFood);
+        
+        // B. Refuel
         if (energy < 500) askForEnergy(bob, 1500 - energy);
-        brain[4].x = 0;
-        right(180);
+        
+        // C. RESET STATE IMMEDIATELY
+        brain[4].x = 0; // Switch to Explore Mode
+        
+        // D. PHYSICAL UNSTICKING
+        right(180); // Turn completely around
       } else {
+        // Still walking home...
         heading = towards(bob) + random(-radians(20), radians(20));
         tryToMoveForward();
       }
     }
   }
 
+  // --- LOGIC FROM GREEN TEAM: EXPLORE ---
   void goAndEat() {
-    // Normal food finding logic
+    // 1. Clean up walls (optional Green strategy)
     Wall wally = (Wall)minDist(perceiveWalls());
     Base bob = (Base)minDist(myBases);
     if (bob != null) {
       float dist = distance(bob);
-      if ((wally != null) && ((dist < basePerception - 1) || (dist > basePerception + 2)))
+      // Only eat walls that aren't part of the base's shield ring
+      if ((wally != null) && ((dist < basePerception - 1) || (dist > basePerception + 2))) {
         takeWall(wally);
+      }
     }
 
+    // 2. Hunt for Food
     Burger zorg = (Burger)minDist(perceiveBurgers());
     if (zorg != null) {
-      if (distance(zorg) <= 2)
+      if (distance(zorg) <= 2) {
         takeFood(zorg);
-      else {
+      } else {
         heading = towards(zorg) + random(-radians(20), radians(20));
         tryToMoveForward();
       }
-    } else if (brain[4].y == 1) {
+    } 
+    // 3. Follow Message Targets (from Explorers)
+    else if (brain[4].y == 1) {
       if (distance(brain[0]) > 2) {
         heading = towards(brain[0]);
         tryToMoveForward();
-      } else
-        brain[4].y = 0;
-    } else {
+      } else {
+        brain[4].y = 0; // Arrived
+      }
+    } 
+    // 4. Random Search
+    else {
       heading += random(-radians(45), radians(45));
       tryToMoveForward();
     }
   }
 
+  // Standard movement with obstacle avoidance
   void tryToMoveForward() {
     if (!freeAhead(speed)) right(random(360));
     if (freeAhead(speed)) forward(speed);
@@ -493,7 +372,6 @@ class RedHarvester extends Harvester implements RedRobot {
   }
 }
 
-
 ///////////////////////////////////////////////////////////////////////////
 //
 // The code for the green rocket launchers
@@ -506,154 +384,211 @@ class RedHarvester extends Harvester implements RedRobot {
 //   4.y = (0 = no target | 1 = localized target)
 ///////////////////////////////////////////////////////////////////////////
 class RedRocketLauncher extends RocketLauncher implements RedRobot {
-  //
-  // constructor
-  // ===========
-  //
+
   RedRocketLauncher(PVector pos, color c, ArrayList b, Team t) {
     super(pos, c, b, t);
   }
 
-  //
-  // setup
-  // =====
-  // > called at the creation of the agent
-  //
-  void setup() {
+  void setup() {}
+
+  void go() {
+    handleMessages();
+    selectTarget(); 
+    
+    // =========================================================
+    // 1. FIRE CONTROL (GUNS)
+    // =========================================================
+    Robot visualTarget = null;
+    ArrayList<Robot> visibleEnemies = perceiveRobots(ennemy);
+    
+    // A. Priority Sorting
+    if (visibleEnemies != null) {
+       for (Robot r : visibleEnemies) {
+          if (r.breed == BASE) { visualTarget = r; break; }
+       }
+       if (visualTarget == null) {
+          visualTarget = (Robot)minDist(visibleEnemies);
+       }
+    }
+
+    // B. Shooting Logic
+    if (visualTarget != null) {
+       // UPDATE TRACKING
+       int currentPriority = (brain[4].y == 1) ? getPriority((int)brain[0].z) : 0;
+       int newPriority = getPriority(visualTarget.breed);
+       
+       if (newPriority >= currentPriority) {
+           brain[0].x = visualTarget.pos.x;
+           brain[0].y = visualTarget.pos.y;
+           brain[0].z = visualTarget.breed;
+           brain[4].y = 1; 
+           brain[4].x = 0; 
+       }
+       
+       // --- THE FIX: AIMING MODE ---
+       // If target is close (< 10), use DIRECT FIRE. Prediction fails at close range.
+       // If target is far (> 10), use PREDICTIVE FIRE.
+       if (distance(visualTarget) < 10) {
+          launchBullet(towards(visualTarget.pos)); // Direct Shot
+       } else {
+          launchPredictive(visualTarget); // Sniper Shot
+       }
+    } 
+    else if (target() && brain[0].z == BASE && distance(brain[0]) < 15) {
+       launchBullet(towards(brain[0])); // Blind Base Fire
+    }
+
+
+    // =========================================================
+    // 2. MOVEMENT (LEGS)
+    // =========================================================
+    if (target()) {
+      float dist = distance(brain[0]);
+      int type = (int)brain[0].z;
+
+      // --- MOVEMENT STABILIZATION ---
+      if (dist < 3) {
+         heading = towards(brain[0]) + PI; // Too close, back up
+      } 
+      else if (type == BASE) {
+         // SIEGE: Orbit
+         if (dist > 5) heading = towards(brain[0]);
+         else heading = towards(brain[0]) + HALF_PI;
+      } 
+      else {
+         // COMBAT:
+         if (visualTarget != null) {
+             // We see the enemy.
+             if (dist > 8) {
+                // Far away? Approach.
+                heading = towards(brain[0]);
+             } 
+             else if (dist < 6) {
+                // --- THE SPIN FIX ---
+                // If we are VERY close (< 6), STOP ORBITING.
+                // Just face him. This stops the "dizzy spin" and lets us aim.
+                heading = towards(brain[0]); 
+             }
+             else {
+                // Sweet spot (6-8)? Orbit.
+                heading = towards(brain[0]) + HALF_PI;
+             }
+         } 
+         else {
+             // PURSUIT: Don't see him? Run straight at last known spot.
+             heading = towards(brain[0]);
+         }
+      }
+      tryToMoveForward();
+
+      // =========================================================
+      // 3. TARGET LOST TIMER
+      // =========================================================
+      if (visualTarget == null) {
+         brain[4].x++; 
+         if (brain[4].x > 60) clearTarget(); 
+      }
+    } 
+    else {
+      // PATROL
+      heading += random(-radians(45), radians(45));
+      tryToMoveForward();
+    }
   }
 
-  //
-  // go
-  // ==
-  // > called at each iteration of the game
-  // > defines the behavior of the agent
-  //
-  void go() {
-    // QUESTION II.1.a: Process messages to find targets
-    handleMessages();
+  // =========================
+  // TARGET SELECTION
+  // =========================
+  void selectTarget() {
+    if (brain[4].y == 1) return; 
 
-    // if no energy or no bullets
-    if ((energy < 100) || (bullets == 0))
-      // go back to the base
-      brain[4].x = 1;
-
-    if (brain[4].x == 1) {
-      // if in "go back to base" mode
-      goBackToBase();
-    } else {
-      // try to find a target visually (in case no message was received)
-      selectTarget();
+    ArrayList<Robot> visibleEnemies = perceiveRobots(ennemy);
+    if (visibleEnemies != null) {
+      Robot best = null;
+      int maxP = -1;
       
-      // if target identified (either via vision or message)
-      if (target()) {
-        // QUESTION II.1.b: Move towards the target
-        heading = towards(brain[0]);
-        tryToMoveForward();
-        
-        // shoot on the target
-        launchBullet(heading);
-      } else {
-        // else explore randomly
-        randomMove(45);
+      for (Robot r : visibleEnemies) {
+         int p = getPriority(r.breed);
+         if (p > maxP) {
+            maxP = p;
+            best = r;
+         } else if (p == maxP) {
+            if (best == null || distance(r) < distance(best)) best = r;
+         }
+      }
+      
+      if (best != null) {
+         brain[0].x = best.pos.x;
+         brain[0].y = best.pos.y;
+         brain[0].z = best.breed;
+         brain[4].y = 1;
+         brain[4].x = 0;
       }
     }
   }
 
-  //
-  // handleMessages (ADDED FOR QUESTION II.1.a)
-  // ==============
-  // > check if an explorer sent a target location
-  //
+  // =========================
+  // RADIO HANDLING
+  // =========================
   void handleMessages() {
-    for (int i = 0; i < messages.size(); i++) {
-      Message msg = messages.get(i);
+    Message msg;
+    for (int i=0; i<messages.size(); i++) {
+      msg = messages.get(i);
       if (msg.type == INFORM_ABOUT_TARGET) {
-        // Record the position and breed of the target from the message
-        brain[0].x = msg.args[0];
-        brain[0].y = msg.args[1];
-        brain[0].z = msg.args[2];
-        // Lock the target flag
-        brain[4].y = 1;
+        float msgX = msg.args[0];
+        float msgY = msg.args[1];
+        int msgType = (int)msg.args[2];
+        
+        if (dist(pos.x, pos.y, msgX, msgY) < 15 && perceiveRobots(ennemy) == null) continue;
+
+        int myPriority = (brain[4].y == 1) ? getPriority((int)brain[0].z) : 0;
+        int msgPriority = getPriority(msgType);
+
+        if (msgPriority > myPriority || myPriority == 0) {
+           brain[0].x = msgX;
+           brain[0].y = msgY;
+           brain[0].z = msgType;
+           brain[4].y = 1; 
+           brain[4].x = 0; 
+        }
       }
     }
     flushMessages();
   }
 
-  //
-  // selectTarget
-  // ============
-  // > try to localize a target
-  //
-  void selectTarget() {
-    // look for the closest ennemy robot
-    Robot bob = (Robot)minDist(perceiveRobots(ennemy));
-    if (bob != null) {
-      // if one found, record the position and breed of the target
-      brain[0].x = bob.pos.x;
-      brain[0].y = bob.pos.y;
-      brain[0].z = bob.breed;
-      // locks the target
-      brain[4].y = 1;
-    } 
-    // Note: We removed the "else brain[4].y = 0" here so we don't 
-    // forget a target received by message just because we don't see it right now.
+  int getPriority(int type) {
+     if (type == BASE) return 3;
+     if (type == LAUNCHER) return 2;
+     if (type == HARVESTER) return 1;
+     return 0;
+  }
+  
+  void clearTarget() {
+     brain[4].y = 0;
+     brain[4].x = 0;
+     brain[0].z = 0;
   }
 
-  //
-  // target
-  // ======
-  // > checks if a target has been locked
-  //
-  // output
-  // ------
-  // > true if target locket / false if not
-  //
-  boolean target() {
-    return (brain[4].y == 1);
+  void launchPredictive(Robot target) {
+    float bulletSpeed = 4.0;
+    float dist = distance(target);
+    float travelTime = dist / bulletSpeed;
+    float futureX = target.pos.x + cos(target.heading) * target.speed * patchSize * travelTime;
+    float futureY = target.pos.y + sin(target.heading) * target.speed * patchSize * travelTime;
+    PVector futurePos = new PVector(futureX, futureY);
+    float angle = towards(futurePos);
+    launchBullet(angle);
   }
 
-  //
-  // goBackToBase
-  // ============
-  // > go back to the closest base
-  //
-  void goBackToBase() {
-    // look for closest base
-    Base bob = (Base)minDist(myBases);
-    if (bob != null) {
-      // if there is one, compute its distance
-      float dist = distance(bob);
-
-      if (dist <= 2) {
-        // if next to the base
-        if (energy < 500)
-          // if energy low, ask for some energy
-          askForEnergy(bob, 1500 - energy);
-        // go back to "exploration" mode
-        brain[4].x = 0;
-        // make a half turn
-        right(180);
-      } else {
-        // if not next to the base, head towards it... 
-        heading = towards(bob) + random(-radians(20), radians(20));
-        // ...and try to move forward
-        tryToMoveForward();
-      }
+  void tryToMoveForward() {
+    if (freeAhead(speed)) {
+        forward(speed);
+    } else {
+        right(radians(45));
     }
   }
 
-  //
-  // tryToMoveForward
-  // ================
-  // > try to move forward after having checked that no obstacle is in front
-  //
-  void tryToMoveForward() {
-    // if there is an obstacle ahead, rotate randomly
-    if (!freeAhead(speed))
-      right(random(360));
-
-    // if there is no obstacle ahead, move forward at full speed
-    if (freeAhead(speed))
-      forward(speed);
+  boolean target() {
+    return (brain[4].y == 1);
   }
 }
